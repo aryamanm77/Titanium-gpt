@@ -1,64 +1,127 @@
 # TITANIUM
-Universal Client-Side Conversion Engine
+Universal Conversion Engine
 
-TITANIUM runs a weighted conversion graph in the browser. It ships as a static Vite application with no API keys, account, server function, analytics, or remote file processing. Fonts, codecs and workers are served alongside the application.
+A React + TypeScript workbench, Express API, and native conversion workers. One container serves the production UI and API on the same origin. No database, third-party conversion service or account is required. This edition sends files to the configured backend. Unit calculations, single text-case operations and direct JWT decoding run in the browser.
 
-## Start locally
+## Quick start
 
-Use Node.js 22.13+ or Node.js 24 and npm. From this directory run
-
-```sh
-npm install
-npm run dev
-```
-
-For a locked install use `npm ci`. For a production build and local verification run
+From the directory containing this README, use Docker with Compose v2.
 
 ```sh
-npm run build
-npm run preview
+docker compose up --build
 ```
 
-The build runs strict TypeScript checks and emits `dist/`. Use HTTP on localhost or HTTPS on a host. Workers and ES modules need a web server. Opening the HTML directly from a file manager will fail.
+Visit http://localhost:8080. Check http://localhost:8080/api/health for readiness. To use a different host port, run `TITANIUM_PORT=8088 docker compose up --build`. Run `docker compose down` to stop it. The first build downloads the native tools and fonts. Allow several GB for Docker layers. The example service caps memory at 3 GiB and uses up to 2 GiB of that for temporary files on tmpfs. Increase the limits or lower concurrency if working with larger documents.
 
 ## Workbench
 
-1. Choose Files, Text, URL, or Units. Drop one or more files, paste data, or enter a measurement. Use **From** to override a detected type or select the source unit.
-2. Open **To** and search by name, extension, or category. The list narrows to reachable destinations. Select a target to see its pipeline and available options.
-3. Choose **Add step** to require a specific intermediate format. For example, select CSV and QR PNG, then add JSON and Base64 in order. Manual steps can change the meaning of the data. A shorter direct route may preserve more information.
-4. Choose **Convert**, then copy text or download the output. For multiple inputs the default result is a ZIP. Select ZIP to pack originals, Merge PDFs to combine PDFs in input order, or Extract ZIP to list and download individual entries.
-5. Choose a card in **Conversion Matrix** to start a new operation with a preset. Changing modes or applying a preset clears the current work. History contains only the last 25 successful operations, sizes and times in this tab. Reloading clears it.
+- Select Files, Text, URL or Units. Override detection with **From** when the input is ambiguous. Choose an output with **To** or select a preset under Conversion Matrix.
+- The workbench shows the shortest compatible pipeline. Use **Add step** to require a bridge, such as WAV between MP4 and MP3. Additional steps may lose data. The router calculates a minimum-cost path for each leg. The server recalculates every route.
+- Upload a DOCX, XLSX or PPTX and choose PNG to render a page through LibreOffice and Poppler. The page number is one-based. **Split PDF** extracts a range into one PDF. **Merge PDF** uses input order. Rotation is clockwise.
+- Width and height are pixels. Supply only one to keep proportions. ICO output is bounded to 256 pixels. Quality controls lossy image encoders. Palette extraction returns up to eight frequency-ranked color bins.
+- Media start and duration use seconds. Bitrates use kbps. Select PNG on a video to capture a frame. Extraction requires a source audio track. GIF is silent.
+- Subtitle offsets use milliseconds. JSON cues have start and end in milliseconds and a text field. Plain lines receive three seconds each. LRC derives end times from subsequent cues.
+- Multiple independent conversions produce a ZIP. Choose ZIP or TAR.GZ as the target to package originals. Select **Extract files** on one archive to download individual entries. Reset releases the current archive on the server.
+- Unit values omit the suffix. Digital storage uses decimal KB to TB and binary KiB to TiB. For coordinates use latitude then longitude, or DMS with compass directions. Unix time uses seconds. Local time uses the browser timezone in the UI and UTC in a direct backend request.
 
-### Input details
+## Architecture
 
-- **Web**. The External Link Mode option uses pasted HTML and the page URL. No remote page is fetched. QR codes encode the supplied string and have a finite byte capacity. Always inspect downloaded HTML or SVG from untrusted inputs before opening it.
-- **Documents**. PDF creation reflows plain text extracted from HTML or Markdown. It does not reproduce page styling. Standard PDF text uses Helvetica. Lines requiring additional glyphs are rasterized with browser fonts. PDF text extraction requires a text layer. Select a page for raster output. Split extracts a selection such as `1,3-5` into one PDF. Encrypted documents and OCR are outside this build.
-- **Data**. CSV uses a header row. XLSX reads one sheet at a time through CSV and does not preserve formulas, styling or original data types. JSON objects with nested fields use JSON strings in CSV cells. Formula-like CSV fields are escaped. XML uses @ prefixes for attributes and #text for text. Repeated tags become arrays. XML mixed-content order and namespaces may not round-trip. YAML aliases that repeat objects are rejected.
-- **Images and design**. Supply one dimension to maintain aspect ratio, or both to set the exact size. The canvas limit is 40 megapixels and 16,384 pixels per side. ICO contains a PNG up to 256 pixels per side. BMP and JPEG use a white matte. AVIF encoding uses libavif via WASM. Input decoding and WebP encoding depend on browser support. Palettes are frequency-ranked color bins. Typography uses a shared configurable base for em and rem.
-- **Media**. The first media conversion downloads about 31 MiB of FFmpeg WebAssembly from this deployment. Two smaller parts keep individual assets within static hosting limits. A single-thread worker avoids cross-origin isolation requirements. Video extraction requires an audio stream. Start and duration use seconds. Large files may exceed browser memory. Cancel terminates the media worker. Other jobs stop cooperatively between operations.
-- **Subtitles**. JSON cues contain start and end in integer milliseconds plus text. The time shift is in milliseconds. Plain text gets three seconds per line. LRC infers end times from the next cue. Styling and timing information may be lost in simpler formats.
-- **Code**. Text uses UTF-8. Raw file restores bytes with a .bin extension. JWT decoding does not authenticate the signature. MD5 and SHA-1 are for legacy checksums only.
-- **Archives**. Process trusted ZIP archives only. Extraction checks a 2,000-entry and 256 MiB expanded-size limit. Password-protected and multi-volume ZIPs are unsupported. Work is in memory.
-- **GIS and meshes**. CSV requires lat and lon columns in decimal degrees. The GIS bridge handles points, lines and exterior polygon rings. GPX represents polygons as tracks. The bridge keeps names and coordinates, including elevation when available. Mesh conversion fan-triangulates faces and transfers geometry without textures, materials or UVs.
-- **Units**. Enter a number without a unit suffix. KB–TB are decimal, KiB–TiB binary. DD takes latitude followed by longitude. DMS uses compass directions. Unix values are seconds and local time uses the browser time zone. RGB uses 0–255, HSL uses degrees and percentages, and CMYK uses percentages.
+The API publishes the actual format registry and conversion costs. The browser imports the same TypeScript pathfinding implementation and the small local converters from the backend source tree. Keep both folders under the same parent. Each directed edge includes its engine, label, positive cost, scope and async implementation. Dijkstra tracks terminal outputs separately so an operation such as a checksum cannot silently become an intermediate format. A direct-only edge requires the current source as its starting point.
 
-## Architecture and testing
+Express accepts streamed multipart uploads with Multer. A bounded FIFO queue forks a worker per active job. Workers communicate via process messages, which the API relays as server-sent events. Native command arguments use arrays and generated filenames with no shell. Media inputs and results are file-backed. Parsed text, images, spreadsheets and PDF edits can still require significant memory. The job directory is private, and the worker removes inputs and intermediate files before publishing ready results.
 
-`src/engine/graphRouter.ts` runs Dijkstra over positive directed costs. Terminal edges can finish a route and direct-only edges require a matching source. These restrictions prevent unintended transformations through operations such as hashes. Explicit waypoints compose shortest valid legs. Each edge receives an Asset, Options and a progress callback. The runner reports weighted progress and attributes failures to the active edge. Input remains available for correction and retry.
+| Component | Implementation |
+| --- | --- |
+| Web and links | Bounded HTTP(S) fetch, JSDOM, Turndown, Marked, Chromium and QRCode |
+| Documents | LibreOffice Writer, Calc and Impress, Poppler and pdf-lib |
+| Data | Papa Parse, SheetJS, js-yaml and XML DOM |
+| Raster and vector | Sharp, ImageMagick, SVG rasterization and TypeScript color grouping |
+| Audio and video | ffprobe metadata and FFmpeg native encoding with progress |
+| Subtitles | TypeScript timestamp parsing, validation and cue formatting |
+| Code | Node crypto, byte encoders, QR, JWT inspection and case conversion |
+| Archives | Archiver, Unzipper, tar-stream and zlib |
+| GIS and meshes | Coordinate and geometry parsers for GeoJSON, KML, GPX, CSV, OBJ and STL |
+| Units and science | Shared TypeScript conversion functions for physical, digital, color, typography, coordinates and time |
 
-`src/engine/converters/index.ts` builds the registry and detects file signatures. Category modules register formats and operations. To extend the graph, add a node and one edge per supported direction, then exercise the transformation with a fixture. A reverse direction is never inferred automatically.
+## HTTP API
 
-Run browser checks with
+Use the same origin as the application. After creation send the returned token as an Authorization header with the Bearer scheme. Keep it out of URLs and logs. Job identifiers alone do not grant access.
 
-```sh
-npx playwright install chromium
-npm test
+| Method and path | Behavior |
+| --- | --- |
+| GET /api/health | Readiness |
+| GET /api/catalog | Nodes, edges, byte limit and TTL |
+| POST /api/jobs | JSON plan, returns id, token, paths and TTL |
+| POST /api/jobs/{id}/files | Multipart body with one files part per source in order, known Content-Length required |
+| GET /api/jobs/{id}/events | SSE with recent-event replay, closes after ready or failed |
+| GET /api/jobs/{id} | Current status, progress and result metadata |
+| GET /api/jobs/{id}/download/{index} | Protected attachment stream, indexed from zero |
+| DELETE /api/jobs/{id} | Cancel and delete |
+
+A creation request can be as small as
+
+```json
+{"sources":["docx"],"to":"png","options":{"page":1}}
 ```
 
-The suite uses system Chromium at /usr/bin/chromium if installed. Set CHROMIUM_PATH to choose another executable. Tests cover the registry, actual codecs, multi-step routing, ZIP contents, local-only HTML processing, downloads and mobile input recovery. The small MP4 fixture contains black frames and a silent audio track. A nonempty smoke-test result does not guarantee fidelity for all inputs.
+A custom audio pipeline can use
 
-## Deploy
+```json
+{"sources":["mp4"],"via":["wav"],"to":"mp3","options":{"start":1,"duration":10,"bitrate":192}}
+```
 
-Run `npm ci && npm run build` and publish the contents of `dist/` unchanged, including the worker, WASM, JS and binary parts. The relative base supports a GitHub Pages repository subpath. Use Vite with output directory `dist` on Vercel, set the build command to `npm run build` and output directory to `dist` on Cloudflare Pages, or upload `dist` as the artifact in a GitHub Pages Actions deployment. Free-tier limits and eligibility depend on the host.
+The optional via array accepts up to four input formats. Use identifiers from the catalog, including md, txt, jpg, stlb, tar.gz, extract, split, rotate and merge. Validated options are width, height, quality, page, pages, sheet, angle, offset, duration, start, bitrate and fontSize. A ready event contains an outputs array with name, format, size and index. Event phases are uploading, queued, converting, ready and failed. Progress ranges from 0 to 1 within the active stage. The UI uses browser transfer events for actual upload and download byte progress. The API supports streaming authenticated fetch for SSE.
 
-Keep third-party license notices with distributions. The build generates THIRD_PARTY_LICENSES.md for bundled packages. The separate @ffmpeg/core 0.12.10 distribution is GPL-2.0-or-later. Review [FFmpeg licensing](https://ffmpeg.org/legal.html), the [FFmpeg.wasm project and sources](https://github.com/ffmpegwasm/ffmpeg.wasm) and codec obligations before public redistribution. Provide the applicable notices and corresponding source as required by those licenses.
+## Operations and security
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| PORT | 8080 | Container HTTP listener |
+| JOB_TTL_SECONDS | 900 | Idle upload and finished-result retention |
+| JOB_TIMEOUT_SECONDS | 300 | Per-worker runtime limit |
+| JOB_CONCURRENCY | 2 | Parallel workers |
+| MAX_UPLOAD_MB | 128 | Combined upload limit in MiB |
+| CHROMIUM_PATH | /usr/bin/chromium | Chromium executable |
+| TITANIUM_EGRESS_PROXY | unset | Optional trusted forward proxy for restricted networks |
+
+The deployment accepts 20 files per job. Text input is limited to 16 MiB, parsed XML to 8 million characters, rasters to 40 MP, archives to 1,000 entries and expanded results to 256 MiB. Extracted content is stored under generated paths. Detected signatures are checked against declared types for structured binaries, with UTF-8 and type-specific checks for text. Raw file mode treats bytes as opaque. Native subprocesses use a restricted environment. Each worker has its own temporary profile. The server automatically sweeps expired jobs under /tmp/titanium-jobs and clears stale jobs at startup. A regular UI download deletes the remote job as soon as the browser holds the result.
+
+Network requests allow public HTTP and HTTPS destinations on default ports. Direct requests pin resolved public IPs and recheck redirects. The optional forward proxy must enforce equivalent egress restrictions when it resolves destinations. Rendering disables page scripts and restricts external subresources. Only link mode loads public resources. Avoid submitting confidential URLs, as the destination sees a request from your server. Treat downloaded HTML and archives as untrusted. JWT decoding does not authenticate signatures. MD5 and SHA-1 are for legacy checksums.
+
+The queue and tokens live in one process. Use one replica with one private temporary root. Restarts discard jobs. Public installations should terminate HTTPS, disable SSE buffering, set the reverse proxy body limit above the app limit, and allow long-running connections. The application rate-limits new jobs by peer IP. Use a trusted gateway to enforce per-user quotas behind a proxy. Use an egress firewall to block private networks and metadata services, keep the image patched and isolate the service from sensitive files and secrets. Native programs run as an unprivileged user in the same container. A worker process and private directory do not provide a per-tenant sandbox. For hostile public workloads, add per-job OS isolation and resource accounting. Chromium uses Playwright's container launch settings with page JavaScript disabled. Do not run it in a privileged container.
+
+## Hosting
+
+Build from the monorepo root, including both folders.
+
+```sh
+docker build -f backend/Dockerfile -t titanium .
+docker run --rm --read-only --tmpfs /tmp:rw,nosuid,nodev,size=2g,mode=1777 -p 8080:8080 titanium
+```
+
+- **Railway**. Select the repository root and set RAILWAY_DOCKERFILE_PATH to backend/Dockerfile. Enable the generated domain and use /api/health.
+- **Render**. Create a Docker web service with root context, Dockerfile path ./backend/Dockerfile and health endpoint /api/health. The service reads the platform PORT.
+- **Fly.io**. Run `fly launch --no-deploy --dockerfile backend/Dockerfile` from the root. Set the internal port to 8080, select one machine with sufficient RAM and run `fly deploy --dockerfile backend/Dockerfile`.
+
+Keep /tmp writable. Hosting providers may impose upload, memory or response time limits or require a paid instance. Static-only hosts cannot run this edition. Platform deployment is separate from building the source archive.
+
+## Testing
+
+With the service running and Node 24 installed, run the following from the repository root.
+
+```sh
+node tests/integration.mjs
+npm ci --prefix frontend
+cd frontend
+npx playwright install chromium
+cd ..
+node tests/browser.mjs
+```
+
+Set TITANIUM_URL to the service origin for a non-default port. Optionally set TEST_PUBLIC_URL to a reachable public HTML page to exercise URL fetching, PDF and screenshot production. Set TEST_EXPIRY=1 only on a test instance configured for a retention period of 30 seconds or less. Set CHROMIUM_PATH for a local browser override. The included document, slide and silent black video fixtures contain no user files.
+
+For development, install both dependency sets with `npm ci --prefix backend` and `npm ci --prefix frontend`. Run `npm run build --prefix backend && npm start --prefix backend` and separately `npm run dev --prefix frontend`. The Vite development server proxies /api to port 8080. The host backend requires the Linux programs listed in the Dockerfile.
+
+## Conversion boundaries
+
+Office pagination depends on installed fonts and LibreOffice compatibility. There is no OCR, password removal or guarantee of pixel-identical Office rendering. JavaScript-only pages, authenticated sites and sites blocking automated clients can render incompletely. XLSX table conversion uses one sheet and passes through CSV. Spreadsheet formatting and types, XML mixed-content order, subtitle styles and metadata may be lost. Geospatial conversion supports point, line and outer polygon geometry with names and optional elevation. CSV needs lat and lon columns. GPX exports polygons as tracks. OBJ and STL conversion fan-triangulates surfaces and omits textures and materials.
